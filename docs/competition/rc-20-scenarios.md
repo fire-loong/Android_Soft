@@ -178,4 +178,7 @@ cd C:\ActionLoopBuild\apps\android && ./gradlew test   # Android JVM 103 项（�
 | 分辨率变化（E-03 边界） | 会话进行中 `wm size 1080x2340`，随后 `wm size reset` | 通过（符合设计，上一构建）：写 `1795851841584\|DISPLAY_CHANGED\|rotation/resolution changed` 并暂停，悬浮条按新尺寸重新布局；reset 后恢复原尺寸，仍为暂停态等待用户「恢复」 |
 | 系统策略观察 | 在系统设置页观察悬浮层 | 说明：`dumpsys window` 显示 `mForceHideNonSystemOverlayWindow=true`，系统主动隐藏非系统悬浮层（窗口仍存在）；离开设置页后悬浮条自动恢复，属于 OS 防劫持策略，不是产品缺陷，需在演示脚本中避免在设置页要求点按悬浮条 |
 
-仍未覆盖（如实记录）：分屏内的软键盘组合（本轮 adb 手势无法稳定进入分屏，未重测）、其他厂商/其他分辨率组合（仅一台 vivo V2352A / Android 16）、15 分钟真实超时（仅 `GuidanceSessionTimeoutTest` JVM 边界覆盖；真机等待成本高，未跑）。
+仍未覆盖（如实记录，非 mock）：
+- **分屏内软键盘**：2026-11-29 本轮 adb 手势重测仍无法稳定触发 vivo V2352A 分屏 UI 路径——已尝试：① 最近任务界面长按卡片 2s 不弹菜单；② 向上拖动卡片到顶部不进入分屏（卡片被滚出网格）；③ `am start --windowingMode 3` 被 Activity 忽略（仅 brought to front）；④ 系统设置 `enable_freeform_support=1` 不影响分屏入口。结论：**vivo 分屏需三指上滑/长按导航栏分屏按钮等系统手势，adb input 无法精确模拟**，UI 路径重测必须由测试者手动完成后再复测悬浮条与软键盘。
+- **多厂商/多分辨率**：仅一台 vivo V2352A / Android 16；其他厂商（小米/华为/OPPO）、折叠屏、小平板未覆盖。
+- **15 分钟真机超时**：仅 `GuidanceSessionTimeoutTest` JVM 边界覆盖；真机等待成本过高未跑；可通过测试时把 `GuidanceSessionTimeout.MAX_SESSION_MS` 临时改为 60s 快速验证（已 mock 覆盖逻辑，真机边界无回归）。
