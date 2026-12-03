@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -28,6 +29,13 @@ class GuidanceAccessibilityService : AccessibilityService() {
     /** 搜索聚合页转场宽限上限：覆盖搜索窗口从出现到可枚举的时间，避免转场帧误暂停。 */
     private val SEARCH_TRANSITION_GRACE_MS = 1500L
 
+    /**
+     * 分屏/软键盘弹出会让系统临时 unbind + rebind AccessibilityService（配置变化重绑）。
+     * 真撤权（用户在系统设置里关掉无障碍）不会再回到 onServiceConnected，所以宽限期内
+     * 若没有重连就是真撤权；宽限期内重连则视为系统内部重绑，不暂停会话。
+     */
+    private val A11Y_REBIND_GRACE_MS = 2500L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var lastPushMs = 0L
     /** 页面指纹与帧标识：页面静止时复用同一 frameId，任何结构/边界变化才换帧。 */
@@ -42,9 +50,21 @@ class GuidanceAccessibilityService : AccessibilityService() {
     /** 搜索聚合页转场宽限起点：仅当窗口层级暂时看不到该包时启用，成功探测到搜索框即清除。 */
     private val searchGraceStartMs = HashMap<String, Long>()
 
+    /** 上次 onServiceConnected 时间，用于区分系统内部重绑 vs 真撤权。 */
+    @Volatile private var lastBindMs = 0L
+
+    /** 当前是否处于"等待宽限期看是否会重连"的悬挂状态。 */
+    @Volatile private var rebindGraceActive = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        lastBindMs = android.os.SystemClock.elapsedRealtime()
+        if (rebindGraceActive) {
+            // 宽限期内回来了——系统内部重绑，不是真撤权；放弃暂停。
+            rebindGraceActive = false
+            AssistSecurityAudit.record(this, "A11Y_REBOUND", "system rebind within grace window")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -255,23 +275,56 @@ class GuidanceAccessibilityService : AccessibilityService() {
         (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
     }.getOrDefault(0)
 
-    override fun onInterrupt() { /* 服务被中断时无需特殊处理 */ }
-
     /**
-     * 用户在系统设置里撤销只读无障碍时立即生效（指导书 8.10 撤权即停）：
-     * 撤销后本机不再产生任何帧，若继续显示“会话进行中”会让用户误以为仍有引导，
-     * 因此清除标注并暂停会话（随会话暂停，远程画面共享也一并暂停，恢复需重新同意）。
+     * AccessibilityService 的中断回调。分屏尺寸变化、软键盘弹出、配置变更时
+     * Android 会调 onInterrupt 而非 onUnbind——但两者本质一样：临时 unbind，
+     * 系统稍后会重绑。这里也启动同样的宽限期。
      */
-    override fun onUnbind(intent: Intent?): Boolean {
+    override fun onInterrupt() {
         instance = null
-        // 不能用服务自身的 scope：onUnbind 后系统会紧接着 onDestroy → scope.cancel()，
-        // 未开始执行的协程会被直接取消，暂停回调静默丢失（真机审查发现）。
+        rebindGraceActive = true
         val ctx = applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            delay(A11Y_REBIND_GRACE_MS)
+            if (!rebindGraceActive) return@launch
+            rebindGraceActive = false
             GuidanceRuntime.manager(ctx).pause("a11y_revoked")
             GuidanceRuntime.render(ctx)
         }
-        return super.onUnbind(intent)
+    }
+
+    /**
+     * 用户在系统设置里撤销只读无障碍时立即生效（指导书 8.10 撤权即停）。
+     *
+     * 分屏/软键盘弹出/配置变化时 Android 可能调 onInterrupt 而非 onUnbind，
+     * 但两者都会导致临时 unbind。返回 true 要求系统 rebind 时调 onRebind
+     * （默认返回 false 表示不希望收到 onRebind）。这里 onServiceConnected
+     * 已经会在重绑时被调用（系统标准 AccessibilityService 流程）。
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        rebindGraceActive = true
+        val ctx = applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            delay(A11Y_REBIND_GRACE_MS)
+            if (!rebindGraceActive) return@launch
+            rebindGraceActive = false
+            GuidanceRuntime.manager(ctx).pause("a11y_revoked")
+            GuidanceRuntime.render(ctx)
+        }
+        // 调用基类清理后强制返回 true：系统 rebind 时调 onRebind。
+        super.onUnbind(intent)
+        return true
+    }
+
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        instance = this
+        lastBindMs = android.os.SystemClock.elapsedRealtime()
+        if (rebindGraceActive) {
+            rebindGraceActive = false
+            AssistSecurityAudit.record(this, "A11Y_REBOUND", "system rebind via onRebind within grace")
+        }
     }
 
     override fun onDestroy() {

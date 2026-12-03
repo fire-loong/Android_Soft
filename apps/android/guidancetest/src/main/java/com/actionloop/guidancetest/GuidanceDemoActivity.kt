@@ -2,7 +2,9 @@ package com.actionloop.guidancetest
 
 import android.app.Activity
 import android.os.Bundle
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -36,6 +38,18 @@ class GuidanceDemoActivity : Activity() {
             setPadding(0, dp(16), 0, dp(24))
         }
         container.addView(status)
+
+        // 分屏软键盘回归测试 EditText：聚焦即弹系统 IME。
+        container.addView(EditText(this).apply {
+            hint = "点这里弹软键盘"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setTextSize(16f)
+            contentDescription = "输入框"
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16); bottomMargin = dp(8) })
+
         bind(container, R.id.btn_next, "下一步")
         bind(container, R.id.btn_submit, "提交")
         bind(container, R.id.btn_cancel, "取消")

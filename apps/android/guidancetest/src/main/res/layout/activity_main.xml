@@ -39,6 +39,16 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- 分屏软键盘回归测试入口：聚焦此 EditText 会弹出系统 IME，
+                 验证 2.5s A11Y_REBIND_GRACE_MS 是否阻止了临时 unbind 导致的误暂停。 -->
+            <EditText
+                android:id="@+id/et_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="点这里弹软键盘"
+                android:inputType="text"
+                android:textSize="16sp" />
+
             <Button
                 android:id="@+id/btn_next"
                 android:layout_width="match_parent"
